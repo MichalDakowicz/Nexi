@@ -1,0 +1,48 @@
+sourceSets {
+    verification {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    verificationImplementation.extendsFrom implementation
+    verificationCompileOnly.extendsFrom compileOnly
+    verificationRuntimeOnly.extendsFrom runtimeOnly
+}
+if (providers.gradleProperty('nexiVerificationJei').isPresent()) {
+    dependencies { verificationRuntimeOnly 'mezz.jei:jei-26.2-neoforge:30.25.0.177' }
+    configurations.runtimeClasspath.extendsFrom configurations.verificationRuntimeOnly
+}
+neoForge {
+    addModdingDependenciesTo(sourceSets.verification)
+    mods {
+        nexi_verification { sourceSet(sourceSets.verification) }
+    }
+    runs {
+        verificationServer {
+            type = 'gameTestServer'
+            gameDirectory = file('build/verification/server')
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'nexi_verification'
+        }
+        verificationClient {
+            client()
+            gameDirectory = file('build/verification/client')
+            systemProperty 'nexi.verification.client', 'true'
+            programArguments.addAll '--quickPlaySingleplayer', 'NativeVerification', '--width', '1000', '--height', '700'
+        }
+    }
+}
+
+// A clean JVM exit at onboarding/title is not a passing client verification run.
+def verificationClientStarted = 0L
+tasks.named('runVerificationClient').configure {
+    doFirst { verificationClientStarted = System.currentTimeMillis() }
+    doLast {
+        def report = file('build/verification/client/verification-results.json')
+        if (!report.isFile() || report.lastModified() < verificationClientStarted) {
+            throw new GradleException('Isolated client exited without fresh verification results. No client checks passed.')
+        }
+        def evidence = new groovy.json.JsonSlurper().parse(report)
+        if (evidence.status != 'passed') throw new GradleException('Isolated client verification failed: ' + evidence.error)
+    }
+}

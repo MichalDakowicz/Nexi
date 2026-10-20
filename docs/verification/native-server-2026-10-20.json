@@ -1,0 +1,29 @@
+{
+  "date": "2026-10-20",
+  "minecraft": "26.2",
+  "neoforge": "26.2.0.63",
+  "java": 25,
+  "command": ".\\gradlew.bat -PnexiVerification runVerificationServer",
+  "status": "passed",
+  "total_required_tests": 8,
+  "nexi_tests": 7,
+  "builtin_tests": 1,
+  "duration_ms": 325.4,
+  "scope": "Isolated native GameTest server, dev classes, real registries/menus/inventories/server handlers; fake players without transport",
+  "limitations": [
+    "No real socket multiplayer or client handshake was exercised",
+    "No GPU, inventory input, JEI bridge, client reload or pack checks completed",
+    "Client attempts exited at accessibility onboarding before world join",
+    "Further server/world launches prohibited by user"
+  ],
+  "cases": [
+    "native_recipe_families",
+    "native_brewing_fireworks",
+    "fill_and_craft_conservation",
+    "stale_and_wrong_output_refusal",
+    "cursor_and_capacity_refusal (cursor checks only)",
+    "cheat_permission_and_cursor",
+    "native_entity_loot"
+  ],
+  "log_sha256": "3837ed2d80e51a187381635b03598ac88fddb0525cf0b27e5e4162a63f66cbb6"
+}

@@ -1,0 +1,189 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.144'
+    id 'idea'
+}
+
+tasks.named('wrapper', Wrapper).configure {
+    distributionType = Wrapper.DistributionType.BIN
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = mod_id
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+    withSourcesJar()
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.blamejared.com/' }
+}
+
+dependencies {
+    compileOnly 'mezz.jei:jei-26.2-common-api:30.25.0.177'
+    compileOnly 'mezz.jei:jei-26.2-neoforge-api:30.25.0.177'
+    // Optional workspace integration APIs only: these jars are never bundled or added to dev runtime.
+    // Keep the existing VStorage/Sophisticated server protocols rather than inventing cross-mod item moves.
+    compileOnly files('../VanillaStorage/build/libs/vstorage-0.1.0.jar')
+    compileOnly files('../VanillaPipes/build/libs/vpipes-0.1.0.jar')
+    // A manually installed workspace jar may have been moved out of build/libs. Compile against the
+    // same installed API in that case; do not rebuild or modify a sibling project to recover it.
+    def aetherialApi = file('../AetherialEnchanting/build/libs/aetherial-0.1.0.jar')
+    compileOnly files(providers.gradleProperty('nexiAetherialApiJar').getOrElse(aetherialApi.isFile()
+            ? aetherialApi.path : new File(providers.gradleProperty('nexiDeployDir')
+                    .getOrElse('../AetherialEnchanting/build/libs'), 'aetherial-0.1.0.jar').path))
+    compileOnly files(providers.gradleProperty('nexiSophisticatedApiJar')
+            .getOrElse('../VanillaStorage/mods/sophisticatedcore-26.2-1.4.102.2285.jar'))
+    testImplementation platform("org.junit:junit-bom:${junit_version}")
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    // Match Minecraft's resolved Gson; persistence tests run without starting or loading the game.
+    testImplementation 'com.google.code.gson:gson:2.14.0'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+}
+
+neoForge {
+    version = project.neo_version
+
+    runs {
+        client {
+            client()
+        }
+
+        server {
+            server()
+            programArgument '--nogui'
+        }
+
+        configureEach {
+            logLevel = org.slf4j.event.Level.INFO
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+var generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
+    var replaceProperties = [
+            minecraft_version      : minecraft_version,
+            minecraft_version_range: minecraft_version_range,
+            neo_version            : neo_version,
+            neo_version_range      : neo_version_range,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+            mod_authors            : mod_authors,
+            mod_description        : mod_description,
+    ]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from 'src/main/templates'
+    into layout.buildDirectory.dir('generated/sources/modMetadata')
+}
+
+sourceSets.main.resources.srcDir generateModMetadata
+neoForge.ideSyncTask generateModMetadata
+
+// Native verification is opt-in and has its own mod, resources and world. It never enters shipped jars.
+if (providers.gradleProperty('nexiVerification').isPresent()) {
+    apply from: 'tools/verification.gradle'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+idea {
+    module {
+        downloadSources = true
+        downloadJavadoc = true
+    }
+}
+
+tasks.register('deployJar', Copy) {
+    description = 'Builds, checks and copies NEXI into the configured Modrinth test profile.'
+    group = 'nexi'
+    dependsOn tasks.named('build')
+
+    def target = providers.gradleProperty('nexiDeployDir')
+    def artifactName = tasks.named('jar', Jar).flatMap { it.archiveFileName }.get()
+    onlyIf { target.isPresent() }
+
+    // A running JVM may load more classes from this jar later. An idle log and an unlocked file do not
+    // prove that it exited, so inspect the exact game directory and retain the recent-log guard as well.
+    doFirst {
+        if (!target.isPresent()) {
+            return
+        }
+        def destination = file(target.get()).canonicalFile
+        if (!destination.isDirectory()) {
+            throw new GradleException("NEXI deployment directory does not exist: ${destination}")
+        }
+        def profileDirectory = destination.parentFile.canonicalFile
+        boolean profileRunning
+        if (System.getProperty('os.name').toLowerCase(Locale.ROOT).contains('windows')) {
+            // ProcessHandle can omit other processes' command lines on Windows. CIM can read the launcher
+            // arguments in this environment, and the helper returns only PIDs, never authentication data.
+            def inspection = new ProcessBuilder('powershell.exe', '-NoProfile', '-NonInteractive', '-File',
+                    file('tools/Get-ProfileProcess.ps1').absolutePath, '-ProfileDirectory', profileDirectory.path)
+                    .redirectErrorStream(true).start()
+            def processIds = inspection.inputStream.getText('UTF-8').trim()
+            if (inspection.waitFor() != 0) {
+                throw new GradleException('Could not verify that the Minecraft profile has exited: ' + processIds)
+            }
+            profileRunning = !processIds.isEmpty()
+        } else {
+            def processes = ProcessHandle.allProcesses()
+            try {
+                profileRunning = processes.anyMatch { process ->
+                    def arguments = process.info().arguments().orElse(new String[0])
+                    for (int index = 0; index + 1 < arguments.length; index++) {
+                        if (arguments[index] == '--gameDir'
+                                && new File(arguments[index + 1]).canonicalFile == profileDirectory) {
+                            return true
+                        }
+                    }
+                    false
+                }
+            } finally {
+                processes.close()
+            }
+        }
+        if (profileRunning) {
+            throw new GradleException('Minecraft is still running in the NEXI test profile. '
+                    + 'Quit it before deploying a replacement jar.')
+        }
+        def log = new File(destination.parentFile, 'logs/latest.log')
+        if (log.isFile() && System.currentTimeMillis() - log.lastModified() < 60_000) {
+            throw new GradleException('The test profile has recent log activity. Quit Minecraft and wait '
+                    + 'one minute before deploying, so its loaded jar is not replaced during a session.')
+        }
+        def otherVersions = destination.listFiles().findAll {
+            it.name.startsWith('nexi-') && it.name.endsWith('.jar') && it.name != artifactName
+        }
+        if (!otherVersions.isEmpty()) {
+            throw new GradleException("Other NEXI jars would cause duplicate mod loading: ${otherVersions*.name}. "
+                    + 'Archive those versions before deploying this one.')
+        }
+    }
+
+    from tasks.named('jar')
+    into target.orElse(layout.buildDirectory.dir('libs').map { it.asFile.absolutePath })
+    doLast {
+        logger.lifecycle("Deployed ${artifactName} to ${target.get()}")
+    }
+}

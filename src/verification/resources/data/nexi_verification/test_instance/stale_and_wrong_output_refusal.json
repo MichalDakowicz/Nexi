@@ -1,0 +1,9 @@
+{
+  "type": "minecraft:function",
+  "environment": "minecraft:default",
+  "function": "nexi_verification:stale_and_wrong_output_refusal",
+  "max_ticks": 60,
+  "setup_ticks": 2,
+  "structure": "minecraft:empty",
+  "required": true
+}

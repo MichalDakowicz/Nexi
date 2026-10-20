@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "nexi.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["client.AbstractContainerScreenMixin", "client.CreativeModeInventoryScreenMixin", "client.ClientRecipeBookMixin", "client.RecipeBookScreenMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

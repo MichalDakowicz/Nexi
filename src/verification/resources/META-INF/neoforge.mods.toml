@@ -1,0 +1,14 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+[[mods]]
+modId="nexi_verification"
+version="1"
+displayName="NEXI isolated verification"
+description="Opt-in native verification; excluded from published runtime jars."
+[[dependencies.nexi_verification]]
+modId="nexi"
+type="required"
+versionRange="[0,)"
+ordering="AFTER"
+side="BOTH"
